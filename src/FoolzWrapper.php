@@ -16,6 +16,8 @@ use Foolz\SphinxQL\SphinxQL;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use function array_key_exists;
+use function array_values;
+use function is_array;
 use function is_int;
 use function is_null;
 use function is_numeric;
@@ -300,8 +302,21 @@ class FoolzWrapper implements FoolzWrapperInterface
     public static function getVersion(ConnectionInterface $connection): ?string
     {
         $row = $connection->query("SHOW STATUS LIKE 'version%'")->fetchAssoc();
+        if (!is_array($row)) {
+            return null;
+        }
 
-        return $row['version'] ?? null;
+        if (isset($row['Value'])) {
+            return (string)$row['Value'];
+        }
+
+        if (isset($row['version'])) {
+            return (string)$row['version'];
+        }
+
+        $values = array_values($row);
+
+        return isset($values[1]) ? (string)$values[1] : null;
     }
 
     /**

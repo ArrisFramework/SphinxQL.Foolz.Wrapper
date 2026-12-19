@@ -51,6 +51,16 @@ class FoolzWrapperTest extends TestCase
         self::assertSame(["SHOW STATUS LIKE 'version%'"], $connection->queries);
     }
 
+    public function testGetVersionSupportsManticoreStatusColumns(): void
+    {
+        $connection = new FakeConnection([[
+            'Counter' => 'version',
+            'Value' => '17.5.1',
+        ]]);
+
+        self::assertSame('17.5.1', FoolzWrapper::getVersion($connection));
+    }
+
     public function testGetVersionReturnsNullWhenVersionIsMissing(): void
     {
         self::assertNull(FoolzWrapper::getVersion(new FakeConnection([])));

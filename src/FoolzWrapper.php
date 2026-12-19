@@ -4,6 +4,7 @@ namespace Arris\Toolkit\SphinxQL;
 
 use Closure;
 use Exception;
+use InvalidArgumentException;
 use Foolz\SphinxQL\Drivers\ConnectionInterface;
 use Foolz\SphinxQL\Drivers\Mysqli\Connection;
 use Foolz\SphinxQL\Drivers\ResultSetInterface;
@@ -24,39 +25,36 @@ use function strlen;
  */
 class FoolzWrapper implements FoolzWrapperInterface
 {
-    /**
-     * @var Connection|string
-     */
-    private static $host;
+    private const DEFAULT_OPTIONS = [
+        'chunk_length'          => 500,
+        'log_rows_inside_chunk' => true,
+        'log_total_rows_found'  => true,
+        'log_before_chunk'      => true,
+        'log_after_chunk'       => true,
+        'sleep_after_chunk'     => true,
+        'sleep_time'            => 1,
+        'log_before_index'      => true,
+        'log_after_index'       => true,
+    ];
 
-    /**
-     * @var int|string
-     */
-    private static $port;
+    private static string $host = '127.0.0.1';
+
+    private static int $port = 9306;
 
     /**
      * rebuild_logging_options
      *
-     * @var array
+     * @var array<string, mixed>
      */
-    private static array $options = [];
+    private static array $options = self::DEFAULT_OPTIONS;
 
-    /**
-     * @var ConnectionInterface
-     */
-    private static ConnectionInterface $connection;
+    private static ?ConnectionInterface $connection = null;
 
-    /**
-     * @var SphinxQL
-     */
-    private static SphinxQL $instance;
+    private static ?SphinxQL $instance = null;
 
-    /**
-     * @var LoggerInterface
-     */
-    private static LoggerInterface $logger;
+    private static ?LoggerInterface $logger = null;
 
-    private static \Closure $messenger;
+    private static ?Closure $messenger = null;
 
     /**
      * Инициализирует статический интерфейс к методам
@@ -71,32 +69,29 @@ class FoolzWrapper implements FoolzWrapperInterface
         self::$host = $sphinx_connection_host;
         self::$port = (int)$sphinx_connection_port;
 
-        self::$options['chunk_length']          = self::setOption($options, 'chunk_length', 500);
-
-        self::$options['log_rows_inside_chunk'] = self::setOption($options, 'log_rows_inside_chunk', true);
-        self::$options['log_total_rows_found']  = self::setOption($options, 'log_total_rows_found', true);
-
-        self::$options['log_before_chunk']      = self::setOption($options, 'log_before_chunk', true);
-        self::$options['log_after_chunk']       = self::setOption($options, 'log_after_chunk', true);
-
-        self::$options['sleep_after_chunk']     = self::setOption($options, 'sleep_after_chunk', true);
-
-        self::$options['sleep_time'] = self::setOption($options, 'sleep_time', 1);
-        if (self::$options['sleep_time'] == 0) {
-            self::$options['sleep_after_chunk'] = false;
+        $chunk_length = (int)self::setOption($options, 'chunk_length', self::DEFAULT_OPTIONS['chunk_length']);
+        if ($chunk_length < 1) {
+            throw new InvalidArgumentException('Option "chunk_length" must be a positive integer.');
         }
 
-        self::$options['log_before_index']      = self::setOption($options, 'log_before_index', true);
-        self::$options['log_after_index']       = self::setOption($options, 'log_after_index', true);
+        $sleep_time = (int)self::setOption($options, 'sleep_time', self::DEFAULT_OPTIONS['sleep_time']);
+        if ($sleep_time < 0) {
+            throw new InvalidArgumentException('Option "sleep_time" must be a non-negative integer.');
+        }
 
-        self::$logger = is_null($logger) ? new NullLogger() : $logger;
+        self::$options = [
+            'chunk_length'          => $chunk_length,
+            'log_rows_inside_chunk' => (bool)self::setOption($options, 'log_rows_inside_chunk', self::DEFAULT_OPTIONS['log_rows_inside_chunk']),
+            'log_total_rows_found'  => (bool)self::setOption($options, 'log_total_rows_found', self::DEFAULT_OPTIONS['log_total_rows_found']),
+            'log_before_chunk'      => (bool)self::setOption($options, 'log_before_chunk', self::DEFAULT_OPTIONS['log_before_chunk']),
+            'log_after_chunk'       => (bool)self::setOption($options, 'log_after_chunk', self::DEFAULT_OPTIONS['log_after_chunk']),
+            'sleep_after_chunk'     => $sleep_time === 0 ? false : (bool)self::setOption($options, 'sleep_after_chunk', self::DEFAULT_OPTIONS['sleep_after_chunk']),
+            'sleep_time'            => $sleep_time,
+            'log_before_index'      => (bool)self::setOption($options, 'log_before_index', self::DEFAULT_OPTIONS['log_before_index']),
+            'log_after_index'       => (bool)self::setOption($options, 'log_after_index', self::DEFAULT_OPTIONS['log_after_index']),
+        ];
 
-        self::$messenger = function($message = '', $linebreak = true) {
-            echo $message;
-            if ($linebreak) {
-                echo PHP_EOL;
-            }
-        };
+        self::$logger = $logger ?? new NullLogger();
     }
 
     /**
@@ -367,7 +362,7 @@ class FoolzWrapper implements FoolzWrapperInterface
         } catch (Exception $e) {
 
             $meta = [];
-            if (isset(self::$connection)) {
+            if (self::$connection !== null) {
                 try {
                     $meta = self::showMeta(self::$connection);
                 } catch (\Throwable $metaException) {
@@ -375,7 +370,7 @@ class FoolzWrapper implements FoolzWrapperInterface
                 }
             }
 
-            $logger = isset(self::$logger) ? self::$logger : new NullLogger();
+            $logger = self::logger();
 
             $request_uri = ($_SERVER['HTTP_HOST'] ?? '') . ($_SERVER['REQUEST_URI'] ?? '');
 
@@ -409,6 +404,7 @@ class FoolzWrapper implements FoolzWrapperInterface
      */
     public static function rt_RebuildAbstractIndex($pdo_connection, string $sql_source_table, string $sphinx_index, Closure $make_updateset_method, string $condition = ''): int
     {
+        $messenger = self::messenger();
         $chunk_size = self::$options['chunk_length'];
 
         self::rt_TruncateIndex($sphinx_index);
@@ -421,14 +417,14 @@ class FoolzWrapper implements FoolzWrapperInterface
         $total_updated = 0;
 
         if (self::$options['log_before_index']) {
-            call_user_func_array(self::$messenger, [
+            call_user_func_array($messenger, [
                 "<font color='yellow'>[{$sphinx_index}]</font> index : ",
                 false
             ]);
         }
 
         if (self::$options['log_total_rows_found']) {
-            call_user_func_array(self::$messenger, [
+            call_user_func_array($messenger, [
                 "<font color='green'>{$total_count}</font> elements found for rebuild."
             ]);
         }
@@ -438,7 +434,7 @@ class FoolzWrapper implements FoolzWrapperInterface
             $offset = $i * $chunk_size;
 
             if (self::$options['log_before_chunk']) {
-                call_user_func_array(self::$messenger, [
+                call_user_func_array($messenger, [
                     "Rebuilding elements from <font color='green'>{$offset}</font>, <font color='yellow'>{$chunk_size}</font> count... ",
                     false
                 ]);
@@ -453,7 +449,7 @@ class FoolzWrapper implements FoolzWrapperInterface
             // iterate inside chunk
             while ($item = $sth->fetch()) {
                 if (self::$options['log_rows_inside_chunk']) {
-                    call_user_func_array(self::$messenger, [
+                    call_user_func_array($messenger, [
                         "{$sql_source_table}: {$item['id']}"
                     ]);
                 }
@@ -469,31 +465,31 @@ class FoolzWrapper implements FoolzWrapperInterface
             $breakline_after_chunk = !self::$options['sleep_after_chunk'];
 
             if (self::$options['log_after_chunk']) {
-                call_user_func_array(self::$messenger, [
+                call_user_func_array($messenger, [
                     "Updated RT-index <font color='yellow'>{$sphinx_index}</font>.",
                     $breakline_after_chunk
                 ]);
             } else {
-                call_user_func_array(self::$messenger, [
+                call_user_func_array($messenger, [
                     "<strong>Ok</strong>",
                     $breakline_after_chunk
                 ]);
             }
 
             if (self::$options['sleep_after_chunk']) {
-                call_user_func_array(self::$messenger, [
+                call_user_func_array($messenger, [
                     "  ZZZZzzz for " . self::$options['sleep_time'] . " second(s)... ",
                     false
                 ]);
                 sleep(self::$options['sleep_time']);
-                call_user_func_array(self::$messenger, [
+                call_user_func_array($messenger, [
                     "I woke up!"
                 ]);
             }
         } // for
 
         if (self::$options['log_after_index']) {
-            call_user_func_array(self::$messenger, [
+            call_user_func_array($messenger, [
                 "Total updated <strong>{$total_updated}</strong> elements for <font color='yellow'>{$sphinx_index}</font> RT-index. <br>"
             ]);
         }
@@ -521,16 +517,34 @@ class FoolzWrapper implements FoolzWrapperInterface
             return;
         }
 
-        self::getInstance(self::$connection)
+        $connection = self::$connection ?? self::initConnection();
+        self::$connection = $connection;
+
+        self::getInstance($connection)
             ->replace()
             ->into($index)
             ->set($dataset)
             ->execute();
     }
 
+    private static function logger(): LoggerInterface
+    {
+        return self::$logger ??= new NullLogger();
+    }
+
+    private static function messenger(): Closure
+    {
+        return self::$messenger ??= static function ($message = '', $linebreak = true): void {
+            echo $message;
+            if ($linebreak) {
+                echo PHP_EOL;
+            }
+        };
+    }
+
     /**
      *
-     * @param array $options
+     * @param array<string, mixed> $options
      * @param string|null $key
      * @param mixed $default_value
      * @return mixed

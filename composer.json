@@ -22,7 +22,16 @@
             "Arris\\Toolkit\\SphinxQL\\": [ "src" ]
         }
     },
+    "autoload-dev": {
+        "psr-4": {
+            "Arris\\Toolkit\\SphinxQL\\Tests\\": "tests/"
+        }
+    },
     "require-dev": {
-        "rector/rector": "^1.2"
+        "rector/rector": "^1.2",
+        "phpunit/phpunit": "^10.5"
+    },
+    "scripts": {
+        "test": "phpunit"
     }
 }

@@ -65,7 +65,7 @@ class FoolzWrapper implements FoolzWrapperInterface
      *
      * @param string $sphinx_connection_host
      * @param string $sphinx_connection_port
-     * @param array $options
+     * @param array<string, mixed> $options
      * @param LoggerInterface|null $logger
      */
     public static function init(string $sphinx_connection_host, string $sphinx_connection_port, array $options = [], ?LoggerInterface $logger = null): void
@@ -131,7 +131,7 @@ class FoolzWrapper implements FoolzWrapperInterface
      * @param ConnectionInterface $connection
      * @return SphinxQL
      */
-    public static function getInstance($connection): SphinxQL
+    public static function getInstance(ConnectionInterface $connection): SphinxQL
     {
         return (new SphinxQL($connection));
     }
@@ -153,7 +153,7 @@ class FoolzWrapper implements FoolzWrapperInterface
      * Замещает (REPLACE) реалтайм-индекс по набору данных
      *
      * @param string $index_name
-     * @param array $dataset
+     * @param array<string, mixed> $dataset
      * @return ResultSetInterface|null
      *
      * @throws DatabaseException
@@ -178,7 +178,7 @@ class FoolzWrapper implements FoolzWrapperInterface
      * с созданием коннекшена "сейчас"
      *
      * @param string $index_name
-     * @param array $dataset
+     * @param array<string, mixed> $dataset
      * @return ResultSetInterface|null
      *
      * @throws DatabaseException
@@ -213,17 +213,17 @@ class FoolzWrapper implements FoolzWrapperInterface
      * @throws ConnectionException
      * @throws SphinxQLException
      */
-    public static function rt_DeleteIndex(string $index_name, string $field, $field_value = null): ?ResultSetInterface
+    public static function rt_DeleteIndex(string $index_name, string $field, mixed $field_value = null): ?ResultSetInterface
     {
-        if (is_null($field_value)) {
-            return null;
+        if (!is_null($field_value)) {
+            return self::createInstance()
+                ->delete()
+                ->from([$index_name])
+                ->where($field, '=', $field_value)
+                ->execute();
         }
 
-        return self::createInstance()
-            ->delete()
-            ->from($index_name)
-            ->where($field, '=', $field_value)
-            ->execute();
+        return null;
     }
 
     /**
@@ -278,13 +278,13 @@ class FoolzWrapper implements FoolzWrapperInterface
     /**
      *
      * @param ConnectionInterface $connection
-     * @return array
+     * @return array<string, mixed>
      *
      * @throws ConnectionException
      * @throws DatabaseException
      * @throws SphinxQLException
      */
-    public static function showMeta(ConnectionInterface $connection):array
+    public static function showMeta(ConnectionInterface $connection): array
     {
         return (new Helper($connection))->showMeta()->execute()->fetchAllAssoc();
     }
@@ -313,8 +313,8 @@ class FoolzWrapper implements FoolzWrapperInterface
      * @param string $sort_field
      * @param string $sort_order
      * @param int $limit
-     * @param array $option_weight
-     * @return array
+     * @param array<string, int> $option_weight
+     * @return array<int, mixed>
      *
      * @throws ConnectionException
      * @throws DatabaseException
@@ -332,7 +332,7 @@ class FoolzWrapper implements FoolzWrapperInterface
         try {
             $search_request = self::createInstance()
                 ->select()
-                ->from($source_index);
+                ->from([$source_index]);
 
             if (!empty($sort_field)) {
                 $search_request = $search_request
@@ -533,7 +533,7 @@ class FoolzWrapper implements FoolzWrapperInterface
      * Заменяет одну строчку в индексе. Никаких prepared statements.
      *
      * @param string $index
-     * @param array $dataset
+     * @param array<string, mixed> $dataset
      * @return void
      * @throws DatabaseException
      * @throws ConnectionException

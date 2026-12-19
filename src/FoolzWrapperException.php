@@ -14,9 +14,9 @@ use Exception;
  */
 class FoolzWrapperException extends Exception
 {
-    public static function create($message = '')
+    public static function create(string $message = ''): self
     {
-        return new static($message);
+        return new self($message);
     }
 
 }

@@ -16,9 +16,13 @@ use Foolz\SphinxQL\SphinxQL;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use function array_key_exists;
+use function is_int;
 use function is_null;
 use function is_numeric;
+use function is_object;
+use function method_exists;
 use function strlen;
+use function trim;
 
 /**
  *
@@ -224,26 +228,26 @@ class FoolzWrapper implements FoolzWrapperInterface
 
     /**
      * Удаляет строку реалтайм-индекса по значению текстового поля, например '@title поликлиника'
-     * ВАЖНО: пустое значение поля $field_value удалит ВСЕ строки индекса
      *
      * @param string $index_name        -- индекс
      * @param string $field             -- поле для поиска индекса
      * @param string $field_value       -- значение для поиска индекса (важно: тип значения должен совпадать)
      * @return ResultSetInterface|null
      *
+     * @throws InvalidArgumentException
      * @throws DatabaseException
      * @throws ConnectionException
      * @throws SphinxQLException
      */
-    public static function rt_DeleteIndexMatch(string $index_name, string $field, string $field_value = ''): ?ResultSetInterface
+    public static function rt_DeleteIndexMatch(string $index_name, string $field, string $field_value): ?ResultSetInterface
     {
-        if (is_null($field_value)) {
-            return null;
+        if (trim($field_value) === '') {
+            throw new InvalidArgumentException('Argument "field_value" must not be empty.');
         }
 
         return self::createInstance()
             ->delete()
-            ->from($index_name)
+            ->from([$index_name])
             ->match($field, $field_value)
             ->execute();
     }
@@ -392,27 +396,51 @@ class FoolzWrapper implements FoolzWrapperInterface
     /**
      * Unused
      *
-     * @param $pdo_connection
+     * Параметр $pdo_connection намеренно не типизирован как PDO: в legacy-контурах
+     * используется коннектор arris.database, который может не наследовать PDO,
+     * но предоставляет совместимые методы query()/fetch()/fetchColumn().
+     *
+     * @param object $pdo_connection PDO-совместимый коннектор с методом query()
      * @param string $sql_source_table
      * @param string $sphinx_index
      * @param Closure $make_updateset_method
      * @param string $condition
      * @return int
+     * @throws InvalidArgumentException
+     * @throws \RuntimeException
      * @throws DatabaseException
      * @throws ConnectionException
      * @throws SphinxQLException
      */
     public static function rt_RebuildAbstractIndex($pdo_connection, string $sql_source_table, string $sphinx_index, Closure $make_updateset_method, string $condition = ''): int
     {
+        if (!is_object($pdo_connection) || !method_exists($pdo_connection, 'query')) {
+            throw new InvalidArgumentException('PDO connection must provide a query() method.');
+        }
+
         $messenger = self::messenger();
-        $chunk_size = self::$options['chunk_length'];
+        $chunk_size = self::$options['chunk_length'] ?? self::DEFAULT_OPTIONS['chunk_length'];
+        if (!is_int($chunk_size) || $chunk_size < 1) {
+            $chunk_size = (int)$chunk_size;
+            if ($chunk_size < 1) {
+                throw new InvalidArgumentException('Option "chunk_length" must be a positive integer.');
+            }
+        }
+
+        $count_statement = $pdo_connection->query(
+            "SELECT COUNT(*) as cnt FROM {$sql_source_table} " . ($condition != '' ? " WHERE {$condition} " : ' ')
+        );
+        if (!is_object($count_statement) || !method_exists($count_statement, 'fetchColumn')) {
+            throw new \RuntimeException('PDO count query did not return a valid statement.');
+        }
+
+        $total_count = $count_statement->fetchColumn();
+        if ($total_count === false) {
+            throw new \RuntimeException('PDO count query failed to fetch the row count.');
+        }
+        $total_count = (int)$total_count;
 
         self::rt_TruncateIndex($sphinx_index);
-
-        $total_count
-            = $pdo_connection
-            ->query("SELECT COUNT(*) as cnt FROM {$sql_source_table} " . ($condition != '' ? " WHERE {$condition} " : ' ') )
-            ->fetchColumn();
 
         $total_updated = 0;
 
@@ -445,6 +473,9 @@ class FoolzWrapper implements FoolzWrapperInterface
             $query_chunk_data.= "ORDER BY id DESC LIMIT {$offset}, {$chunk_size} ";
 
             $sth = $pdo_connection->query($query_chunk_data);
+            if (!is_object($sth) || !method_exists($sth, 'fetch')) {
+                throw new \RuntimeException('PDO chunk query did not return a valid statement.');
+            }
 
             // iterate inside chunk
             while ($item = $sth->fetch()) {
@@ -481,7 +512,7 @@ class FoolzWrapper implements FoolzWrapperInterface
                     "  ZZZZzzz for " . self::$options['sleep_time'] . " second(s)... ",
                     false
                 ]);
-                sleep(self::$options['sleep_time']);
+                sleep((int)self::$options['sleep_time']);
                 call_user_func_array($messenger, [
                     "I woke up!"
                 ]);

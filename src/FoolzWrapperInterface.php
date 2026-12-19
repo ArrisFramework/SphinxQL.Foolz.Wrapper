@@ -23,7 +23,7 @@ interface FoolzWrapperInterface
     public static function rt_ReplaceIndex(string $index_name, array $dataset = []): ?ResultSetInterface;
     public static function rt_UpdateIndex(string $index_name, array $dataset = []): ?ResultSetInterface;
     public static function rt_DeleteIndex(string $index_name, string $field, $field_value = null): ?ResultSetInterface;
-    public static function rt_DeleteIndexMatch(string $index_name, string $field, string $field_value = ''): ?ResultSetInterface;
+    public static function rt_DeleteIndexMatch(string $index_name, string $field, string $field_value): ?ResultSetInterface;
     public static function rt_TruncateIndex(string $index_name, bool $is_reconfigure = true): bool;
 
     public static function getDataset(string $search_query, string $source_index, string $sort_field, string $sort_order = 'DESC', int $limit = 5, array $option_weight = []): array;

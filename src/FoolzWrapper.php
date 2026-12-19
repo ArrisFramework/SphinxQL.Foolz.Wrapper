@@ -14,6 +14,10 @@ use Foolz\SphinxQL\Helper;
 use Foolz\SphinxQL\SphinxQL;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use function array_key_exists;
+use function is_null;
+use function is_numeric;
+use function strlen;
 
 /**
  *
@@ -40,17 +44,17 @@ class FoolzWrapper implements FoolzWrapperInterface
     /**
      * @var ConnectionInterface
      */
-    private static $connection;
+    private static ConnectionInterface $connection;
 
     /**
      * @var SphinxQL
      */
-    private static $instance;
+    private static SphinxQL $instance;
 
     /**
      * @var LoggerInterface
      */
-    private static $logger;
+    private static LoggerInterface $logger;
 
     private static \Closure $messenger;
 
@@ -62,7 +66,7 @@ class FoolzWrapper implements FoolzWrapperInterface
      * @param array $options
      * @param LoggerInterface|null $logger
      */
-    public static function init(string $sphinx_connection_host, string $sphinx_connection_port, array $options = [], LoggerInterface $logger = null)
+    public static function init(string $sphinx_connection_host, string $sphinx_connection_port, array $options = [], ?LoggerInterface $logger = null): void
     {
         self::$host = $sphinx_connection_host;
         self::$port = (int)$sphinx_connection_port;
@@ -85,7 +89,7 @@ class FoolzWrapper implements FoolzWrapperInterface
         self::$options['log_before_index']      = self::setOption($options, 'log_before_index', true);
         self::$options['log_after_index']       = self::setOption($options, 'log_after_index', true);
 
-        self::$logger = \is_null($logger) ? new NullLogger() : $logger;
+        self::$logger = is_null($logger) ? new NullLogger() : $logger;
 
         self::$messenger = function($message = '', $linebreak = true) {
             echo $message;
@@ -101,9 +105,9 @@ class FoolzWrapper implements FoolzWrapperInterface
      * @param callable $messenger
      * @return void
      */
-    public static function setConsoleMessenger(callable $messenger)
+    public static function setConsoleMessenger(callable $messenger): void
     {
-        self::$messenger = $messenger;
+        self::$messenger = Closure::fromCallable($messenger);
     }
 
     /**
@@ -115,8 +119,8 @@ class FoolzWrapper implements FoolzWrapperInterface
     {
         $connection = new Connection();
         $connection->setParams([
-            'host' => self::$host,
-            'port' => self::$port
+            'host' => (string) self::$host,
+            'port' => (int) self::$port
         ]);
 
         return $connection;
@@ -190,7 +194,6 @@ class FoolzWrapper implements FoolzWrapperInterface
 
         return self::createInstance()
             ->update($index_name)
-            ->into($index_name)
             ->set($dataset)
             ->execute();
     }
@@ -265,7 +268,11 @@ class FoolzWrapper implements FoolzWrapperInterface
 
         $with = $is_reconfigure ? 'WITH RECONFIGURE' : '';
 
-        return (bool)self::createInstance()->query("TRUNCATE RTINDEX {$index_name} {$with}");
+        self::createInstance()
+            ->query("TRUNCATE RTINDEX {$index_name} {$with}")
+            ->execute();
+
+        return true;
     }
 
 
@@ -274,9 +281,9 @@ class FoolzWrapper implements FoolzWrapperInterface
      * @param ConnectionInterface $connection
      * @return array
      *
-     * @throws \Foolz\SphinxQL\Exception\ConnectionException
-     * @throws \Foolz\SphinxQL\Exception\DatabaseException
-     * @throws \Foolz\SphinxQL\Exception\SphinxQLException
+     * @throws ConnectionException
+     * @throws DatabaseException
+     * @throws SphinxQLException
      */
     public static function showMeta(ConnectionInterface $connection):array
     {
@@ -287,12 +294,15 @@ class FoolzWrapper implements FoolzWrapperInterface
      * Возвращает версию поискового движка
      *
      * @param ConnectionInterface $connection
-     * @throws \Foolz\SphinxQL\Exception\ConnectionException
-     * @throws \Foolz\SphinxQL\Exception\DatabaseException
+     * @return string|null
+     * @throws ConnectionException
+     * @throws DatabaseException
      */
-    public static function getVersion(ConnectionInterface $connection)
+    public static function getVersion(ConnectionInterface $connection): ?string
     {
-        $connection->query("SHOW STATUS LIKE 'version%'")->fetchAssoc()['version'];
+        $row = $connection->query("SHOW STATUS LIKE 'version%'")->fetchAssoc();
+
+        return $row['version'] ?? null;
     }
 
     /**
@@ -335,17 +345,18 @@ class FoolzWrapper implements FoolzWrapperInterface
                     ->option('field_weights', $option_weight);
             }
 
-            if (!\is_null($limit) && \is_numeric($limit)) {
+            if (is_numeric($limit)) {
                 $search_request = $search_request
                     ->limit($limit);
             }
 
-            if (\strlen($search_query) > 0) {
+            if (strlen($search_query) > 0) {
                 $search_request = $search_request
                     ->match(['title'], $search_query);
             }
 
-            $compiled_request = $search_request->getCompiled();
+            $search_request = $search_request->compile();
+            $compiled_request = (string)$search_request->getCompiled();
 
             $search_result = $search_request->execute();
 
@@ -355,15 +366,26 @@ class FoolzWrapper implements FoolzWrapperInterface
 
         } catch (Exception $e) {
 
-            $meta = self::showMeta(self::$connection);
+            $meta = [];
+            if (isset(self::$connection)) {
+                try {
+                    $meta = self::showMeta(self::$connection);
+                } catch (\Throwable $metaException) {
+                    $meta = ['meta_error' => $metaException->getMessage()];
+                }
+            }
 
-            self::$logger->error(
+            $logger = isset(self::$logger) ? self::$logger : new NullLogger();
+
+            $request_uri = ($_SERVER['HTTP_HOST'] ?? '') . ($_SERVER['REQUEST_URI'] ?? '');
+
+            $logger->error(
                 self::class . '::' . __METHOD__ .
                 ": Error fetching data from [{$source_index}] : " .
                 $e->getMessage(),
                 [
                     $e->getCode(),
-                    \htmlspecialchars(\urldecode($_SERVER['HTTP_HOST'] . $_SERVER['REQUEST_URI'])),
+                    \htmlspecialchars(\urldecode($request_uri)),
                     $compiled_request,
                     $meta
                 ]
@@ -485,21 +507,21 @@ class FoolzWrapper implements FoolzWrapperInterface
      *
      * @param string $index
      * @param array $dataset
-     * @return ResultSetInterface|null
+     * @return void
      * @throws DatabaseException
      * @throws ConnectionException
      * @throws SphinxQLException
      */
-    private static function replaceIndexRow(string $index = '', array $dataset = []): ?ResultSetInterface
+    private static function replaceIndexRow(string $index = '', array $dataset = []): void
     {
         if (empty($index)) {
-            return null;
+            return;
         }
         if (empty($dataset)) {
-            return null;
+            return;
         }
 
-        return self::getInstance(self::$connection)
+        self::getInstance(self::$connection)
             ->replace()
             ->into($index)
             ->set($dataset)
@@ -509,21 +531,17 @@ class FoolzWrapper implements FoolzWrapperInterface
     /**
      *
      * @param array $options
-     * @param null $key
-     * @param null $default_value
-     * @return mixed|null
+     * @param string|null $key
+     * @param mixed $default_value
+     * @return mixed
      */
-    protected static function setOption(array $options = [], $key = null, $default_value = null)
+    protected static function setOption(array $options = [], ?string $key = null, mixed $default_value = null): mixed
     {
-        if (!\is_array($options)) {
+        if (is_null($key)) {
             return $default_value;
         }
 
-        if (\is_null($key)) {
-            return $default_value;
-        }
-
-        return \array_key_exists($key, $options) ? $options[ $key ] : $default_value;
+        return array_key_exists($key, $options) ? $options[ $key ] : $default_value;
     }
 
 }

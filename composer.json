@@ -11,9 +11,11 @@
         }
     ],
     "require": {
-        "php": ">=7.4 | 8.*",
-        "psr/log": "*",
-        "foolz/sphinxql-query-builder": "^3.0.2"
+        "php": "^8.2",
+        "ext-mbstring": "*",
+        "ext-mysqli": "*",
+        "psr/log": "^3.0",
+        "foolz/sphinxql-query-builder": "^4.3.0"
     },
     "autoload": {
         "psr-4": {

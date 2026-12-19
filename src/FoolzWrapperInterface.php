@@ -10,15 +10,15 @@ use Psr\Log\LoggerInterface;
 
 interface FoolzWrapperInterface
 {
-    public static function init(string $sphinx_connection_host, string $sphinx_connection_port, array $options = [], LoggerInterface $logger = null);
-    public static function setConsoleMessenger(callable $messenger);
+    public static function init(string $sphinx_connection_host, string $sphinx_connection_port, array $options = [], ?LoggerInterface $logger = null): void;
+    public static function setConsoleMessenger(callable $messenger): void;
 
     public static function initConnection(): ConnectionInterface;
     public static function getInstance($connection): SphinxQL;
     public static function createInstance(): SphinxQL;
 
-    public static function getVersion(ConnectionInterface $connection);
-    public static function showMeta(ConnectionInterface $connection):array;
+    public static function getVersion(ConnectionInterface $connection): ?string;
+    public static function showMeta(ConnectionInterface $connection): array;
 
     public static function rt_ReplaceIndex(string $index_name, array $dataset = []): ?ResultSetInterface;
     public static function rt_UpdateIndex(string $index_name, array $dataset = []): ?ResultSetInterface;
